@@ -321,7 +321,7 @@
           <p id="packagesSubtitleDisplay" class="mt-2 text-sm text-[#A5A7B5]">كل باقة تعرض قائمتها الفعلية ومميزاتها بشفافية كاملة، ويتحدث عدد الألعاب تلقائياً.</p>
         </div>
 
-        <div id="packagesGrid" class="grid gap-6 lg:grid-cols-2"></div>
+        <div id="packagesGrid" class="grid gap-6 md:grid-cols-2 lg:grid-cols-3"></div>
         <div id="packagesEmptyState" class="hidden rounded-2xl border border-dashed border-white/15 p-10 text-center text-sm text-[#A5A7B5]">لا توجد باقات مفعّلة للعرض حالياً. يمكنك تفعيلها أو إنشاء باقة من لوحة التحكم.</div>
       </div>
     </section>
@@ -1462,6 +1462,8 @@
       }
 
       empty.classList.add('hidden');
+      grid.classList.toggle('lg:grid-cols-3', visiblePkgs.length >= 3);
+      grid.classList.toggle('lg:grid-cols-2', visiblePkgs.length < 3);
       if (!visiblePkgs.some(p => p.id === appState.selectedPackageId)) {
         appState.selectedPackageId = visiblePkgs[0].id;
       }
@@ -1482,9 +1484,15 @@
               <!-- Top -->
               <div>
                 ${safeCover ? `<div class="mb-4 overflow-hidden rounded-xl aspect-video bg-[#151725]"><img src="${escapeHtml(safeCover)}" alt="${escapeHtml(pkg.name)}" loading="lazy" class="h-full w-full object-cover" /></div>` : ''}
-                <div class="flex items-center justify-between gap-2">
+                <div class="flex items-start justify-between gap-2">
                   <h3 class="font-heading text-xl font-extrabold text-[#F5F5F7]">${escapeHtml(pkg.name)}</h3>
-                  ${isSelected ? `<span class="rounded-lg bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-[#22C55E]">محددة حالياً</span>` : ''}
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    ${isSelected ? `<span class="rounded-lg bg-emerald-500/20 px-2 py-1 text-[11px] font-bold text-[#22C55E]">محددة</span>` : ''}
+                    <button type="button" data-copy-pkg-link="${escapeHtml(pkg.id)}" title="نسخ الرابط المباشر للباقة" class="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#151725] px-2 py-1 text-[11px] font-semibold text-[#A5A7B5] transition hover:border-purple-400/60 hover:text-white">
+                      <i data-lucide="link-2" class="h-3.5 w-3.5"></i>
+                      <span>نسخ الرابط</span>
+                    </button>
+                  </div>
                 </div>
                 <p class="mt-1.5 text-sm text-[#A5A7B5]">${escapeHtml(pkg.description)}</p>
               </div>
@@ -1548,6 +1556,13 @@
 
       grid.querySelectorAll('[data-open-pkg-games]').forEach(btn => {
         btn.addEventListener('click', () => openPackageGamesModal(btn.getAttribute('data-open-pkg-games')));
+      });
+
+      grid.querySelectorAll('[data-copy-pkg-link]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const pid = btn.getAttribute('data-copy-pkg-link');
+          copyPackageDirectLink(pid);
+        });
       });
 
       grid.querySelectorAll('[data-choose-pkg]').forEach(btn => {
@@ -2222,8 +2237,64 @@
         setTimeout(() => loader.remove(), 320);
       };
 
+      function getPackageDirectUrl(pid) {
+        const base = location.protocol.startsWith('http')
+          ? `${location.origin}${location.pathname}`
+          : 'https://nostalgiagames.store/';
+        return `${base}?pack=${encodeURIComponent(pid)}`;
+      }
+
+      window.copyPackageDirectLink = function(pid) {
+        if (!pid) return;
+        const url = getPackageDirectUrl(pid);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url)
+            .then(() => showToast('تم نسخ رابط الباقة المباشر!'))
+            .catch(() => prompt('انسخ رابط الباقة:', url));
+        } else {
+          prompt('انسخ رابط الباقة:', url);
+        }
+      };
+
+      const copyModalBtn = document.getElementById('copyPkgModalLinkBtn');
+      if (copyModalBtn) {
+        copyModalBtn.addEventListener('click', () => {
+          if (activePkgGamesModalId) window.copyPackageDirectLink(activePkgGamesModalId);
+        });
+      }
+
+      function applyPackDeepLink(force) {
+        const params = new URLSearchParams(location.search);
+        let q = (params.get('pack') || params.get('package') || '').trim();
+        if (!q && location.hash) {
+          const rawHash = decodeURIComponent(location.hash.slice(1)).trim();
+          if (rawHash.toLowerCase().startsWith('pack=')) {
+            q = rawHash.slice(5).trim();
+          } else if (rawHash.toLowerCase().startsWith('pkg-')) {
+            q = rawHash.slice(4).trim();
+          } else if (!['hero', 'popular-games', 'packages', 'comparison', 'how-it-works', 'reviews', 'checkout', 'faq'].includes(rawHash.toLowerCase())) {
+            q = rawHash;
+          }
+        }
+        if (!q) return;
+        const needle = q.toLowerCase();
+        const visiblePkgs = (appState.packages || []).filter(p => p.visible !== false);
+        const match = visiblePkgs.find(p => String(p.id || '').toLowerCase() === needle)
+          || visiblePkgs.find(p => String(p.name || '').toLowerCase() === needle)
+          || visiblePkgs.find(p => String(p.id || '').toLowerCase().includes(needle) || String(p.name || '').toLowerCase().includes(needle));
+        if (!match) return;
+        appState.selectedPackageId = match.id;
+        renderPackages();
+        renderCheckoutSummary();
+        const pkgSec = document.getElementById('packages');
+        if (pkgSec) pkgSec.scrollIntoView({ behavior: force ? 'smooth' : 'auto' });
+        openPackageGamesModal(match.id);
+      }
+
+      window.addEventListener('hashchange', () => applyPackDeepLink(true));
+
       if (location.protocol.startsWith('http')) {
-        fetch('./data.json', { cache: 'no-cache' })
+        fetch('./data.json?v=20261219', { cache: 'no-store' })
           .then(r => r.ok ? r.json() : null)
           .then(remote => {
             if (remote && isValidImportSchema(remote)) {
@@ -2234,10 +2305,12 @@
           .finally(() => {
             renderAll();
             hidePageLoader();
+            applyPackDeepLink(false);
           });
       } else {
         renderAll();
         hidePageLoader();
+        applyPackDeepLink(false);
       }
     });
   </script>
